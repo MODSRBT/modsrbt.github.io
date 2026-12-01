@@ -86,9 +86,10 @@ nav.links a:hover{color:var(--ink);background:var(--card)}
 .hero .num b{color:#e9eee0}
 .ticker{position:relative;border-top:1px solid rgba(184,224,90,.25);background:rgba(10,13,8,.82);overflow:hidden;white-space:nowrap;padding:11px 0}
 .ticker .trk{display:inline-flex;animation:rola 38s linear infinite}
-.ticker span{font:800 14px Archivo,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#e9eee0;padding:0 18px;display:inline-flex;align-items:center;gap:18px}
+.ticker span{font:800 14px Archivo,sans-serif;letter-spacing:.06em;color:#e9eee0;padding:0 22px;display:inline-flex;align-items:center;gap:22px}
 .ticker span:after{content:"";width:8px;height:8px;background:var(--lime);transform:rotate(45deg)}
-.ticker span em{font-style:normal;color:var(--lime);font-weight:700;margin-left:-10px}
+.ticker span em{font-style:normal;color:#c9d6b3;font-weight:500;letter-spacing:.01em;margin-left:-12px}
+.ticker span em:before{content:"— ";color:var(--lime)}
 @keyframes rola{to{transform:translateX(-50%)}}
 /* abertura com a arte (banner.webp, 1859x846) */
 .hero.hero-img{min-height:0;display:block;background:#0c0f09}
@@ -398,6 +399,7 @@ const PEDACO = 700000;                 // caracteres base64 por documento (Fires
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => !n ? '' : n < 1024*1024 ? (n/1024).toFixed(1).replace('.',',') + ' KB' : (n/1048576).toFixed(1).replace('.',',') + ' MB';
+const CATALOGO = '_catalogo'; // documento arquivos/_catalogo com a lista inteira (ver api.listar)
 const toDate = t => t ? (t.toDate ? t.toDate() : new Date(t)) : null;
 const dataBR = t => { const d = toDate(t); return d ? d.toLocaleDateString('pt-BR') : ''; };
 const dataHoraBR = t => { const d = toDate(t); return d ? d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}) : ''; };
@@ -479,7 +481,21 @@ if (DEMO) {
       await F.setDoc(F.doc(db, 'pedidos', S.user.uid), d);
       S.pedido = {...d, quando:new Date()};
     },
-    async listar(){ const r = await F.getDocs(F.collection(db, 'arquivos')); return r.docs.map(d => ({id:d.id, ...d.data()})); },
+    // 01/12: a lista vem de UM documento (arquivos/_catalogo) = 1 leitura por visita, em vez de 1 por card
+    // (com ~300 cards, 50 mil leituras grátis/dia davam só ~170 visitas). Sem catálogo, lê os cards um a um.
+    async listar(){
+      try {
+        const c = await F.getDoc(F.doc(db, 'arquivos', CATALOGO));
+        if (c.exists() && c.data().json) return JSON.parse(c.data().json).map(a => ({...a, atualizado: a.atualizado ? new Date(a.atualizado) : null}));
+      } catch {}
+      return api.listarTudo();
+    },
+    async listarTudo(){ const r = await F.getDocs(F.collection(db, 'arquivos')); return r.docs.filter(d => !d.id.startsWith('_')).map(d => ({id:d.id, ...d.data()})); },
+    // só o admin: refaz o catálogo depois de publicar ou apagar pelo painel
+    async refazerCatalogo(){
+      const itens = (await api.listarTudo()).map(a => ({...a, atualizado: toDate(a.atualizado)?.getTime() || null}));
+      await F.setDoc(F.doc(db, 'arquivos', CATALOGO), {json: JSON.stringify(itens), qtd: itens.length, atualizado: F.serverTimestamp()});
+    },
     // R2: a portaria confere o login e a liberação e devolve um link que vale 10 minutos
     async link(a){
       if (!ARQ) throw new Error('endereço dos arquivos não configurado');
@@ -540,6 +556,7 @@ if (DEMO) {
         for (const d of velhas.docs) if (Number(d.id.slice(1)) >= novas.length) await F.deleteDoc(d.ref);
       } else if (!antigo.exists()) throw new Error('escolha o arquivo ou o link');
       await F.setDoc(ref, m, {merge:true});
+      await api.refazerCatalogo();
       prog(1);
     },
     async apagar(id){
@@ -551,6 +568,7 @@ if (DEMO) {
       const r = await F.getDocs(F.collection(db, 'arquivos', id, 'partes'));
       for (const d of r.docs) await F.deleteDoc(d.ref);
       await F.deleteDoc(F.doc(db, 'arquivos', id));
+      await api.refazerCatalogo();
     }
   };
 }
@@ -667,11 +685,21 @@ function renderAdmin(){
 })();
 function renderAbertura(){
   const as = S.arquivos.slice().sort((a, b) => (toDate(b.atualizado) || 0) - (toDate(a.atualizado) || 0));
-  const itens = as.length ? as.map(a => `<span>${esc(a.nome)}${a.versao ? ` <em>${esc(a.versao)}</em>` : ''}</span>`)
-    : ['GPS', 'Tablet', 'Máquinas', 'Ferramentas', 'Atualizações'].map(t => `<span>${t}</span>`);
-  let fila = itens.join('');
-  while ((fila.match(/<span>/g) || []).length < 8) fila += itens.join('');
-  $('#tick').innerHTML = fila + fila;
+  // 01/12: a faixa fala SOBRE os mods RBT (nome + 1ª frase da descrição), devagar, em vez de correr os ~300 nomes
+  const frase = d => { const f = String(d || '').split('\n')[0].split(/(?<=[.!?])\s/)[0].replace(/[.!]$/, '').trim(); return f.length > 90 ? f.slice(0, 87).replace(/\s\S*$/, '') + '…' : f; };
+  const nossos = as.filter(a => a.categoria === 'Mods' && a.descricao).map(a => `<span>${esc(a.nome)} <em>${esc(frase(a.descricao))}</em></span>`);
+  const nServ = as.filter(a => a.categoria === 'Mods de terceiros').length;
+  const gerais = [
+    nServ ? `<span>Mods Servidor <em>os ${nServ} mods do servidor num só lugar</em></span>` : '',
+    `<span>Conferir meus mods <em>o site compara sua pasta e atualiza tudo com um clique</em></span>`,
+    `<span>Mods do ModHub <em>o próprio jogo baixa quando você entra no servidor</em></span>`
+  ].filter(Boolean);
+  const itens = nossos.length ? [...nossos, ...gerais] : ['GPS', 'Tablet', 'Máquinas', 'Ferramentas', 'Atualizações'].map(t => `<span>${t}</span>`);
+  const fila = itens.join('');
+  const tk = $('#tick');
+  tk.innerHTML = fila + fila;
+  // velocidade fixa (~60 px por segundo), não importa quantas frases tenha
+  requestAnimationFrame(() => { const w = tk.scrollWidth / 2; if (w) tk.style.animationDuration = Math.max(30, Math.round(w / 60)) + 's'; });
   const ult = as.map(a => toDate(a.atualizado)).filter(Boolean).sort((a, b) => b - a)[0];
   $('#hNum').innerHTML = as.length ? `<b>${as.length}</b> ${as.length === 1 ? 'arquivo' : 'arquivos'}${ult ? ` · atualizado em <b>${dataBR(ult)}</b>` : ''}` : '';
 }
