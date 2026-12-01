@@ -293,8 +293,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
           <input type="hidden" name="arqId">
           <label>Nome que aparece<input name="nome" required maxlength="60" placeholder="ex.: GPS RBT"></label>
           <label>Versão<input name="versao" maxlength="30" placeholder="ex.: 1.16.0.0"></label>
-          <label>Categoria<select name="categoria"><option value="Mods">Mods RBT</option><option>Mods de terceiros</option><option>Aplicativos</option><option>Ferramentas</option></select></label>
-          <label>Autor original (só mod de terceiros)<input name="autor" maxlength="60" placeholder="ex.: Kesoja"></label>
+          <label>Categoria<select name="categoria"><option value="Mods">Mods RBT</option><option value="Mods de terceiros">Mods Servidor</option><option>Aplicativos</option><option>Ferramentas</option></select></label>
+          <label>Autor original (Mods Servidor)<input name="autor" maxlength="60" placeholder="ex.: Kesoja"></label>
           <input type="hidden" name="ordem" value="10">
           <label class="full">Descrição / novidades<textarea name="descricao" maxlength="1500" placeholder="ex.: o que o mod faz e o que mudou nesta versão"></textarea></label>
           <div class="full seg">
@@ -322,7 +322,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
     <div class="bar">
       <div class="chips" id="cats">
         <button class="chip" data-c="Mods" aria-pressed="true">Mods RBT</button>
-        <button class="chip" data-c="Mods de terceiros" aria-pressed="false">Mods de terceiros</button>
+        <button class="chip" data-c="Mods de terceiros" aria-pressed="false">Mods Servidor</button>
         <button class="chip" data-c="Aplicativos" aria-pressed="false">Aplicativos</button>
         <button class="chip" data-c="Ferramentas" aria-pressed="false">Ferramentas</button>
       </div>
@@ -334,7 +334,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
   <section id="meus" class="hide">
     <div class="sh"><div><div class="kicker">Sem duplicar, sem versão errada</div><h2>Conferir meus mods</h2></div></div>
     <div class="meus">
-      <p>Escolha a sua pasta <code>Documentos\My Games\FarmingSimulator2025\mods</code>. O site confere os mods RBT e os de terceiros editados: o que <b>falta</b>, o que está <b>desatualizado</b>, o que está <b>duplicado</b> ou com <b>nome trocado</b> (ex.: <code>FS25_GPS_RBT (1).zip</code>). Ele só mexe na pasta quando você clicar.</p>
+      <p>Escolha a sua pasta <code>Documentos\My Games\FarmingSimulator2025\mods</code>. O site confere os mods RBT e os mods do servidor: o que <b>falta</b>, o que está <b>desatualizado</b>, o que está <b>duplicado</b> ou com <b>nome trocado</b> (ex.: <code>FS25_GPS_RBT (1).zip</code>). Ele só mexe na pasta quando você clicar.</p>
       <div class="acts">
         <button class="btn btn-lime" id="btConferir">Escolher a pasta mods e conferir</button>
         <button class="btn btn-dark hide" id="btAtualizar">Atualizar tudo</button>
@@ -556,7 +556,9 @@ if (DEMO) {
 /* ---------- telas ---------- */
 const liberado = () => S.admin || S.pedido?.status === 'aprovado';
 // pastas (categorias) que o admin escolhe ao liberar. Sem a lista "acesso" no pedido = todas (quem já estava liberado).
-const PASTAS = [['Mods', 'Mods RBT'], ['Mods de terceiros', 'Mods de terceiros'], ['Aplicativos', 'Aplicativos'], ['Ferramentas', 'Ferramentas']];
+// 01/12: "Mods de terceiros" aparece como "Mods Servidor" (o valor guardado continua o mesmo: cards e acessos antigos valem)
+const PASTAS = [['Mods', 'Mods RBT'], ['Mods de terceiros', 'Mods Servidor'], ['Aplicativos', 'Aplicativos'], ['Ferramentas', 'Ferramentas']];
+const nomePasta = c => (PASTAS.find(p => p[0] === c) || [c, c || ''])[1];
 const podePasta = cat => S.admin || (S.pedido?.status === 'aprovado' && (!Array.isArray(S.pedido.acesso) || S.pedido.acesso.includes(cat)));
 
 function renderConta(){
@@ -606,7 +608,7 @@ function renderGrid(){
   const q = S.q.trim().toLowerCase();
   const lista = S.arquivos
     .filter(a => S.q.trim() || a.categoria === S.cat) // buscando: procura em todas as pastas
-    .filter(a => !q || (a.nome + ' ' + a.descricao + ' ' + a.categoria).toLowerCase().includes(q))
+    .filter(a => !q || (a.nome + ' ' + a.descricao + ' ' + nomePasta(a.categoria) + ' ' + (a.autor || '') + ' ' + (a.arquivoNome || '')).toLowerCase().includes(q))
     .sort((a, b) => (toDate(b.atualizado) || 0) - (toDate(a.atualizado) || 0) || String(a.nome).localeCompare(b.nome)); // mais novo primeiro
   $('#cnt').textContent = S.arquivos.length + (S.arquivos.length === 1 ? ' arquivo' : ' arquivos');
   if (!lista.length) { $('#grid').innerHTML = `<div class="empty">${S.arquivos.length ? 'Nada encontrado com esse filtro.' : 'Nenhum arquivo publicado ainda.'}</div>`; return; }
@@ -616,7 +618,7 @@ function renderGrid(){
       : !S.user ? `<button class="btn btn-ghost" data-entrar>Entrar para baixar</button>`
       : `<button class="btn btn-ghost" disabled>${S.pedido?.status === 'pendente' ? 'Aguardando liberação' : 'Peça acesso acima'}</button>`;
     return `<article class="card">
-      <div class="hd">${icone(a)}<div style="min-width:0"><h3>${esc(a.nome)}</h3><div class="tag">${esc(a.categoria === 'Mods' ? 'Mods RBT' : (a.categoria || ''))}</div></div></div>
+      <div class="hd">${icone(a)}<div style="min-width:0"><h3>${esc(a.nome)}</h3><div class="tag">${esc(nomePasta(a.categoria))}</div></div></div>
       ${a.autor ? `<div class="orig">Original: <b>${esc(a.autor)}</b>${(a.editado === true || /_RBT\b/i.test(a.arquivoNome || '')) ? ' · editado pelo RBT' : ''}</div>` : ''}
       <p>${esc(a.descricao || '')}</p>
       <div class="meta">${a.versao ? `<span class="pill">Versão ${esc(a.versao)}</span>` : ''}${a.tamanho ? `<span class="pill">${kb(a.tamanho)}</span>` : ''}${a.atualizado ? `<span class="pill ${recente(a.atualizado) ? 'new' : ''}">${recente(a.atualizado) ? 'Novo · ' : ''}Atualizado ${dataHoraBR(a.atualizado)}</span>` : ''}</div>
@@ -642,7 +644,7 @@ function renderAdmin(){
     </div>`).join('') : '<div class="empty">Nenhum pedido ainda.</div>';
   const as = S.arquivos.slice().sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
   $('#listaAdm').innerHTML = '<h3 style="font-size:17px;margin-bottom:6px">Publicados</h3>' + (as.length ? as.map(a => `<div class="row">
-      <div class="who"><b>${esc(a.nome)} ${a.versao ? '· ' + esc(a.versao) : ''}</b><span>${esc(a.categoria)} · ${a.tipo === 'link' ? 'link' : esc(a.arquivoNome || '') + ' ' + kb(a.tamanho)} · ${dataBR(a.atualizado)}</span></div>
+      <div class="who"><b>${esc(a.nome)} ${a.versao ? '· ' + esc(a.versao) : ''}</b><span>${esc(nomePasta(a.categoria))} ·${a.tipo === 'link' ? 'link' : esc(a.arquivoNome || '') + ' ' + kb(a.tamanho)} · ${dataBR(a.atualizado)}</span></div>
       <button class="btn btn-ghost btn-sm" data-edit="${esc(a.id)}">Editar / nova versão</button>
       <button class="btn btn-bad btn-sm" data-del="${esc(a.id)}">Apagar</button></div>`).join('') : '<div class="empty">Nada publicado.</div>');
 }
