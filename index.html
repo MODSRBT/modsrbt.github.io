@@ -726,7 +726,15 @@ $('#grid').onclick = async e => {
   const b = e.target.closest('[data-baixar]'); if (!b) return;
   const a = S.arquivos.find(x => x.id === b.dataset.baixar); const txt = b.textContent;
   b.disabled = true; b.textContent = 'Baixando…';
-  try { await api.baixar(a); } catch(err){ toast('Não baixou: ' + (err.code === 'permission-denied' ? 'acesso ainda não liberado' : err.message)); }
+  try {
+    // 11/12: pasta mods já escolhida em "Conferir meus mods" -> grava direto nela, por cima do atual (sem "(1).zip")
+    if (MEUS.dir && modsDoSite().includes(a)) {
+      const l = MEUS.linhas.find(x => x.a === a) || { a, sobra: [] };
+      const ant = MEUS.linhas; MEUS.linhas = [{ ...l, estado: 'velho' }];
+      try { await atualizarTudo(() => {}); } finally { MEUS.linhas = ant; }
+      await conferir(); toast(a.nome + ' substituído na pasta mods.');
+    } else await api.baixar(a);
+  } catch(err){ toast('Não baixou: ' + (err.code === 'permission-denied' ? 'acesso ainda não liberado' : err.message)); }
   b.disabled = false; b.textContent = txt;
 };
 // Conferir meus mods
@@ -843,7 +851,10 @@ async function analisarMods(site, arquivos){
     else if (!certo) { l.estado = 'nome'; try { l.sua = await versaoDoZip(sobra[0].file); } catch {} }
     else {
       try { l.sua = await versaoDoZip(certo.file); } catch {}
-      l.estado = (a.versao && l.sua && l.sua !== a.versao) ? 'velho' : 'ok';
+      // 11/12: mesma versão mas arquivo diferente (ex.: original do ModHub x modificado do servidor) também troca
+      const tamSite = Number(a.tamanho) || 0;
+      l.difere = !!(tamSite && certo.file.size !== tamSite);
+      l.estado = ((a.versao && l.sua && l.sua !== a.versao) || l.difere) ? 'velho' : 'ok';
     }
     linhas.push(l);
   }
@@ -863,7 +874,7 @@ function renderMeus(){
       <div class="who"><b>${esc(l.a.nome)}</b><span>${esc(l.a.arquivoNome)} · site ${esc(l.a.versao || '-')}${l.sua ? ' · sua ' + esc(l.sua) : ''}</span>
         ${l.estado === 'nome' ? `<span class="aviso">Está com nome trocado (${esc(l.sobra[0].nome)}): o servidor não reconhece.</span>` : ''}
         ${l.estado !== 'nome' && l.sobra.length ? `<span class="aviso">Cópia sobrando: ${l.sobra.map(f => esc(f.nome)).join(', ')}</span>` : ''}</div>
-      <span class="mst ${ESTADO[l.estado][0]}">${ESTADO[l.estado][1]}</span></div>`).join('')}</div>`;
+      <span class="mst ${ESTADO[l.estado][0]}">${l.difere && l.sua === l.a.versao ? 'Diferente do site' : ESTADO[l.estado][1]}</span></div>`).join('')}</div>`;
   $('#btAtualizar').classList.toggle('hide', !nBaixar);
   $('#btAtualizar').textContent = pode ? `Atualizar tudo (${nBaixar})` : `Baixar os ${nBaixar} que precisa`;
   $('#btDup').classList.toggle('hide', !(nDup || L.some(l => l.estado === 'nome')) || !pode);
@@ -893,7 +904,12 @@ async function atualizarTudo(prog){
     if (!MEUS.dir) { await api.baixar(l.a); continue; }
     const url = await api.link(l.a);
     const r = await fetch(url); if (!r.ok) throw new Error(l.a.nome + ': ' + await r.text());
-    await gravar(MEUS.dir, l.a.arquivoNome, await r.blob());
+    const blob = await r.blob();
+    await gravar(MEUS.dir, l.a.arquivoNome, blob);
+    // 11/12: confere se gravou mesmo (jogo aberto segura o arquivo) e tira as cópias com nome trocado
+    const gravado = await (await MEUS.dir.getFileHandle(l.a.arquivoNome)).getFile();
+    if (gravado.size !== blob.size) throw new Error(l.a.nome + ': não substituiu (feche o jogo e tente de novo)');
+    for (const f of l.sobra) { try { await gravar(MEUS.dir, f.nome + '.duplicado', f.file); await MEUS.dir.removeEntry(f.nome); } catch {} }
   }
 }
 // cópias sobrando: renomeia para .zip.duplicado (o jogo ignora; dá para desfazer tirando o ".duplicado")
